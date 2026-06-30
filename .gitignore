@@ -1,0 +1,14 @@
+# LaTeX build
+*.aux
+*.log
+*.out
+*.toc
+*.pdf
+
+# Server logs
+servidor/log.txt
+servidor/alarm_log.txt
+
+# IDE
+.vscode/
+.idea/

@@ -1,0 +1,287 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[spanish]{babel}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{geometry}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{setspace}
+\usepackage{titlesec}
+
+\geometry{left=3cm, right=2.5cm, top=2.5cm, bottom=2.5cm}
+\onehalfspacing
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    citecolor=blue
+}
+
+\lstset{
+    language=C++,
+    basicstyle=\small\ttfamily,
+    backgroundcolor=\color{gray!10},
+    frame=single,
+    breaklines=true,
+    tabsize=2,
+    numbers=left,
+    numberstyle=\tiny,
+    keywordstyle=\color{blue},
+    commentstyle=\color{green!50!black},
+    stringstyle=\color{red}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\leftmark}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+
+\titleformat{\section}{\normalfont\Large\bfseries}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalfont\large\bfseries}{\thesubsection}{1em}{}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\Huge\bfseries Sistema de Alarma por Umbral\\[0.3em] con ESP32}
+    \vspace{0.8cm}
+
+    {\Large Monitoreo y Notificación en Tiempo Real}
+    \vspace{1.5cm}
+
+    {\large\textbf{Curso:} Sistemas Embebidos}
+    \vspace{0.3cm}
+
+    \vfill
+
+    \noindent\begin{tabular}{l l}
+        \textbf{Autor:} & L00S3RR \\
+        \textbf{Plataforma:} & ESP32 + PHP Server \\
+        \textbf{IP Pública:} & 3.23.127.10 \\
+        \textbf{Repositorio:} & \url{https://github.com/L00S3RR/esp32-alarma-umbral}
+    \end{tabular}
+    \vspace{1cm}
+
+    {\large Junio 2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Introducción}
+
+En aplicaciones de monitoreo industrial, domótica y seguridad, es fundamental detectar cuando una variable física supera un límite predefinido y generar una alerta de forma inmediata. La combinación de un microcontrolador ESP32 con un servidor web permite implementar un sistema de alarma de bajo costo, accesible desde cualquier dispositivo con conexión a internet.
+
+El presente proyecto implementa un \textbf{sistema de alarma por umbral} basado en ESP32: un sensor analógico es muestreado continuamente y, cuando su valor excede un límite configurable, se dispara una alarma visual y sonora en un dashboard web en tiempo real.
+
+\section{Marco Teórico}
+
+\subsection{Sistemas de Alerta y Notificación}
+
+Un sistema de alarma se compone típicamente de tres etapas:
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Detección}: un sensor mide una variable física y la convierte en una señal eléctrica.
+    \item \textbf{Evaluación}: un procesador compara el valor medido contra uno o más umbrales predefinidos.
+    \item \textbf{Notificación}: se activa un mecanismo de alerta (visual, sonora, remota) para informar al operador.
+\end{enumerate}
+
+En este proyecto, la etapa de detección recae en el ADC del ESP32, la evaluación se realiza tanto en el firmware como en el servidor, y la notificación se materializa en un dashboard web con indicaciones visuales y sonoras.
+
+\subsection{Convertidor Analógico-Digital del ESP32}
+
+El ESP32 incorpora dos ADC SAR (Successive Approximation Register) de 12 bits y hasta 18 canales. Las características principales son:
+
+\begin{itemize}[noitemsep]
+    \item Resolución: 12 bits (valores de 0 a 4095)
+    \item Rango de entrada: 0 a 3.3\,V
+    \item Frecuencia de muestreo: hasta 2\,MHz en modo continuo
+    \item Atenuación programable: 0\,dB, 2.5\,dB, 6\,dB, 11\,dB
+\end{itemize}
+
+La tensión de entrada se relaciona con el valor digital mediante:
+
+\begin{equation}
+    V_{in} = \frac{ADC_{\text{raw}}}{4095} \times 3.3\,\text{V}
+\end{equation}
+
+\subsection{Detección de Flancos (Edge Detection)}
+
+Para evitar notificaciones repetitivas mientras la condición de alarma persiste, se implementa detección de flancos. Un \textbf{flanco ascendente} ocurre cuando el estado pasa de 0 a 1 (inicio de la alarma), y un \textbf{flanco descendente} cuando pasa de 1 a 0 (fin de la alarma). Esto permite generar una única notificación por evento, sin importar cuánto dure la condición.
+
+\begin{equation}
+    \text{Evento} =
+    \begin{cases}
+        \text{ALARMA\_ON}  & \text{si } S_{t-1} = 0 \land S_t = 1 \\
+        \text{ALARMA\_OFF} & \text{si } S_{t-1} = 1 \land S_t = 0 \\
+        \text{ninguno}     & \text{en otro caso}
+    \end{cases}
+\end{equation}
+
+donde $S_t$ es el estado de alarma en el instante $t$.
+
+\subsection{Arquitectura del Sistema}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.9\textwidth}
+    \begin{verbatim}
+    +---------+   HTTP POST (valor, umbral, alarma)   +-----------+
+    |  ESP32  | ------------------------------------> | Servidor  |
+    | (Sensor)|   cada 1 segundo                       |   PHP     |
+    +---------+                                        +-----------+
+                                                            |
+                                              +-------------+-------------+
+                                              |             |             |
+                                        data.txt      config.txt    alarm_log.txt
+                                              |             |
+                                          +---v-------------v---+
+                                          |     Navegador      |
+                                          |   (EventSource)    |
+                                          |   Dashboard SSE    |
+                                          +--------------------+
+    \end{verbatim}
+    \end{minipage}
+    \caption{Arquitectura del sistema de alarma}
+\end{figure}
+
+\subsection{Tecnologías Utilizadas}
+
+\begin{description}[noitemsep]
+    \item[ESP32] Microcontrolador con WiFi integrado, ADC de 12 bits y núcleo dual Tensilica Xtensa LX6.
+    \item[HTTP POST] Protocolo de comunicación para el envío de datos del ESP32 al servidor.
+    \item[PHP] Lenguaje de servidor para procesar peticiones, gestionar archivos de estado y generar respuestas.
+    \item[SSE (Server-Sent Events)] Estándar HTML5 que permite al servidor enviar actualizaciones asíncronas al navegador mediante una conexión HTTP persistente.
+    \item[Web Audio API] API de JavaScript para generar tonos de sirena directamente en el navegador sin necesidad de archivos de audio externos.
+\end{description}
+
+\section{Metodología}
+
+\subsection{Materiales}
+
+\begin{itemize}[noitemsep]
+    \item 1x ESP32 (ESP-WROOM-32)
+    \item 1x Sensor analógico (potenciómetro de 10\,k$\Omega$ para pruebas)
+    \item 1x Protoboard y cables jumper
+    \item Fuente de alimentación USB
+    \item Servidor web con PHP y Apache
+\end{itemize}
+
+\subsection{Circuito de Prueba}
+
+Para fines de demostración, se utiliza un potenciómetro como sensor analógico. El pin central se conecta a GPIO34 y los extremos a 3.3\,V y GND. En una implementación real, el potenciómetro puede ser reemplazado por cualquier sensor con salida analógica (LDR, sensor de gas MQ, sensor de temperatura LM35, etc.).
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.6\textwidth}
+    \begin{verbatim}
+       ESP32
+    +-----------+
+    |           |
+    |   GPIO34  |----+---- Pin central potenciómetro
+    |   3.3V    |----+---- Pin izquierdo
+    |   GND     |----+---- Pin derecho
+    |           |
+    +-----------+
+    \end{verbatim}
+    \end{minipage}
+    \caption{Circuito de prueba con potenciómetro}
+\end{figure}
+
+\subsection{Software del ESP32}
+
+El firmware realiza las siguientes operaciones en cada ciclo:
+
+\begin{enumerate}[noitemsep]
+    \item Lee 20 muestras del ADC y calcula el promedio
+    \item Compara el valor contra el umbral definido
+    \item Si el valor $\geq$ umbral, establece \texttt{alarma = 1}
+    \item Envía los datos al servidor mediante HTTP POST
+    \item Espera 1 segundo antes del siguiente ciclo
+\end{enumerate}
+
+\begin{lstlisting}[caption=Bucle principal del ESP32]
+void loop() {
+    long suma = 0;
+    for (int i = 0; i < numSamples; i++) {
+        suma += analogRead(sensorPin);
+        delayMicroseconds(100);
+    }
+    int valor = suma / numSamples;
+    int alarma = (valor >= umbral) ? 1 : 0;
+
+    HTTPClient http;
+    http.begin(serverUrl);
+    http.addHeader("Content-Type",
+                    "application/x-www-form-urlencoded");
+
+    String postData = "valor=" + String(valor) +
+                      "&umbral=" + String(umbral) +
+                      "&alarma=" + String(alarma);
+
+    http.POST(postData);
+    http.end();
+    delay(1000);
+}
+\end{lstlisting}
+
+\subsection{Servidor PHP}
+
+El servidor consta de cinco archivos:
+
+\begin{description}[noitemsep]
+    \item[\texttt{save\_data.php}] Recibe datos del ESP32, detecta flancos de alarma (ascendente/descendente), registra eventos en \texttt{alarm\_log.txt} y actualiza \texttt{data.txt} y \texttt{config.txt}.
+    \item[\texttt{stream.php}] Implementa SSE: cada 300\,ms verifica si \texttt{data.txt} cambió y envía los datos al navegador junto con el estado de configuración.
+    \item[\texttt{index.php}] Dashboard responsivo con indicador de alarma pulsante, gauge SVG, barra de progreso con marcador de umbral, botón de reconocimiento, historial de eventos y sirena mediante Web Audio API.
+    \item[\texttt{ack\_alarma.php}] Endpoint llamado desde el botón ``Reconocer Alarma'' para marcar la alarma como atendida y silenciar la notificación.
+    \item[\texttt{config.txt}] Archivo JSON que almacena el estado persistente de la alarma (\texttt{alarma\_activa}, \texttt{alarma\_reconocida}) y el umbral configurado.
+\end{description}
+
+\section{Resultados}
+
+El sistema fue probado en un entorno controlado con un potenciómetro para simular diferentes niveles de la variable monitoreada. Los resultados se resumen en la siguiente tabla:
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{|c|c|c|c|}
+        \hline
+        \textbf{Posición Pot.} & \textbf{Valor ADC} & \textbf{Alarma} & \textbf{Respuesta del Sistema} \\
+        \hline
+        Mínima (0\,V)         & 0--100             & Inactiva        & Dashboard verde, ``Sistema Normal'' \\
+        Media (1.65\,V)       & 1800--2200         & Inactiva        & Dashboard verde \\
+        Alta ($>$2.4\,V)      & 3000--4095         & \textbf{Activa} & Dashboard rojo pulsante, sirena, botón reconocer \\
+        \hline
+    \end{tabular}
+    \caption{Comportamiento del sistema ante diferentes niveles de entrada}
+\end{table}
+
+Adicionalmente, se verificó:
+
+\begin{itemize}[noitemsep]
+    \item \textbf{Detección de flancos}: solo se genera una entrada en el log por cada transición, evitando notificaciones redundantes.
+    \item \textbf{Latencia}: el tiempo entre la lectura del sensor y la actualización del dashboard es inferior a 1.5 segundos.
+    \item \textbf{Reconocimiento}: al pulsar ``Reconocer Alarma'', el sistema se silencia y el botón desaparece, aunque el valor siga superando el umbral.
+    \item \textbf{Persistencia}: si el servidor se reinicia, el estado de la alarma se recupera desde \texttt{config.txt}.
+\end{itemize}
+
+\section{Conclusiones}
+
+Se desarrolló un sistema de alarma por umbral funcional y de bajo costo basado en ESP32 con las siguientes características:
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Detección confiable}: el promedio de múltiples muestras reduce el ruido del ADC y evita falsas activaciones.
+    \item \textbf{Notificación multimodal}: el dashboard combina indicación visual (color, animación), sonora (sirena Web Audio) y textual (log de eventos).
+    \item \textbf{Arquitectura mantenible}: la separación entre firmware (ESP32) y lógica de alarma (servidor PHP) permite modificar umbrales y comportamientos sin recompilar el microcontrolador.
+    \item \textbf{Escalabilidad}: el sistema puede extenderse fácilmente para soportar múltiples sensores, almacenamiento en base de datos,notificaciones por correo electrónico o integración con plataformas IoT.
+\end{enumerate}
+
+\end{document}
