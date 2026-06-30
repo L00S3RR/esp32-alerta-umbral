@@ -1,0 +1,1 @@
+{"umbral":3000,"alarma_activa":false,"alarma_reconocida":true}
